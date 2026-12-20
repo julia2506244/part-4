@@ -1,0 +1,108 @@
+
+// ----- files -----
+bool saveToFile() {
+    QFile file(DATA_FILE);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) return false;
+    QTextStream out(&file);
+    for (int key : heapData.keys()) out << key << '\n';
+    return true;
+}
+
+void loadFromFile() {
+    QFile file(DATA_FILE);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return;   // no file yet
+    QTextStream in(&file);
+    while (nodeCount < MAX_NODES && !in.atEnd()) {
+        bool ok;
+        int v = in.readLine().trimmed().toInt(&ok);
+        if (ok) { heapData.insert(v); nodeCount++; }
+    }
+}
+
+// ----- input -----
+bool readNumbers(QLineEdit* edit, vector<int>& out) {
+    const QStringList words = edit->text().split(QRegularExpression("[,\\s]+"), Qt::SkipEmptyParts);
+    for (const QString& w : words) {
+        bool ok;
+        int v = w.toInt(&ok);
+        if (!ok || v < -999999 || v > 999999) return false;
+        out.push_back(v);
+    }
+    return !out.empty();
+}
+
+void startAnimation() {
+    canvas->showFrame(0);
+    timer->stop();
+    if (canvas->frames.size() > 1) timer->start(900);
+}
+
+enum Action { ACT_INSERT, ACT_DELETE, ACT_DECREASE, ACT_EXTRACT, ACT_FIND_MIN, ACT_FIND_MAX, ACT_MERGE, ACT_RANDOM, ACT_CLEAR };
+
+void runAction(Action id) {
+    vector<int> values, newer;
+    bool needsValue = id == ACT_INSERT || id == ACT_DELETE || id == ACT_DECREASE || id == ACT_MERGE;
+    if (needsValue && !readNumbers(editValue, values)) {
+        message("Enter a whole number (-999999 to 999999) in Value.");
+        return;
+    }
+    if (id == ACT_DECREASE) {
+        if (!readNumbers(editNew, newer)) { message("Enter the new value."); return; }
+        if (newer[0] >= values[0]) { message("New value must be smaller."); return; }
+    }
+    if ((id == ACT_DELETE || id == ACT_DECREASE) && !heapData.findNode(values[0])) {
+        message("Value not found.");
+        return;
+    }
+    if ((id == ACT_EXTRACT || id == ACT_FIND_MIN || id == ACT_FIND_MAX) && !heapData.roots()) {
+        message("Heap is empty.");
+        return;
+    }
+    int adding = id == ACT_RANDOM ? 1 : (id == ACT_INSERT || id == ACT_MERGE) ? (int)values.size() : 0;
+    if (nodeCount + adding > MAX_NODES) { message("The view is limited to 127 nodes."); return; }
+
+    canvas->frames.clear();
+    if (id == ACT_INSERT || id == ACT_RANDOM) {
+        if (id == ACT_RANDOM) values = { (int)QRandomGenerator::global()->bounded(100) };
+        for (int v : values) { heapData.insert(v); nodeCount++; }
+        addFrame("Insert finished.");
+    }
+    else if (id == ACT_DELETE) {
+        heapData.deleteKey(values[0]);
+        nodeCount--;
+        addFrame("Deleted " + to_string(values[0]) + ".");
+    }
+    else if (id == ACT_DECREASE) {
+        heapData.decreaseKey(values[0], newer[0]);
+        addFrame("Decrease key finished.");
+    }
+    else if (id == ACT_EXTRACT) {
+        int result = 0;
+        heapData.extractMinimum(result);
+        nodeCount--;
+        addFrame("Extracted minimum = " + to_string(result) + ".");
+    }
+    else if (id == ACT_FIND_MIN || id == ACT_FIND_MAX) {
+        Node* n = id == ACT_FIND_MIN ? heapData.minimumNode() : heapData.maximumNode();
+        addFrame(string(id == ACT_FIND_MIN ? "Minimum = " : "Maximum = ") + to_string(n->key), n);
+    }
+    else if (id == ACT_MERGE) {
+        BinomialHeap second;
+        for (int v : values) second.insert(v);
+        nodeCount += (int)values.size();
+        canvas->frames.push_back(capture("The second heap, before merging.", second.roots(), nullptr, nullptr));
+        heapData.merge(second);
+        addFrame("Heaps merged.");
+    }
+    else if (id == ACT_CLEAR) {
+        heapData.clear();
+        nodeCount = 0;
+        addFrame("Heap cleared.");
+    }
+    if (id != ACT_FIND_MIN && id != ACT_FIND_MAX && !saveToFile())
+        message("Could not save to heap_data.txt.");
+    editValue->clear();
+    editNew->clear();
+    editValue->setFocus();
+    startAnimation();
+}
